@@ -128,6 +128,11 @@ pub enum ItemCommands {
         field: Option<String>,
         #[arg(long)]
         output: Option<OutputFormat>,
+        #[arg(
+            long,
+            help = "Print secret values in an agent session (otherwise refused; use run/inject)"
+        )]
+        reveal: bool,
     },
     #[command(
         about = "Move an item to a different vault, or to a folder or the root of its current vault",
@@ -308,6 +313,7 @@ pub async fn run(subcommand: ItemCommands, client: PassClient) -> Result<()> {
             uri,
             field,
             output,
+            reveal,
         } => {
             // Apply default vault if both are None and URI is not provided
             let (share_id, vault_name) =
@@ -325,7 +331,7 @@ pub async fn run(subcommand: ItemCommands, client: PassClient) -> Result<()> {
 
             let query =
                 view::ViewItemQuery::new(share_id, vault_name, item_id, item_title, field, uri)?;
-            view::run(client, query, output).await
+            view::run(client, query, output, reveal).await
         }
         ItemCommands::Move {
             from_share_id,

@@ -75,7 +75,19 @@ pub async fn run(
     client: PassClient,
     query: ViewItemQuery,
     output: Option<OutputFormat>,
+    reveal: bool,
 ) -> Result<()> {
+    // [agentic-access] In an agent session, refuse to print item values unless the
+    // caller explicitly opts in with --reveal. Secrets should flow through a
+    // subprocess (run/inject), not into the agent's output/context.
+    if client.is_agent_session() && !reveal {
+        bail!(
+            "Refusing to print item values in an agent session.\n\
+             Secrets should flow through a subprocess, not into the agent's context:\n\
+             - consume `pass://` references with `pass-cli run -- <cmd>` or `pass-cli inject`, or\n\
+             - pass --reveal to print the value anyway (this read is still audited)."
+        );
+    }
     // Resolve output format from settings if not provided
     let output = match output {
         Some(fmt) => fmt,
