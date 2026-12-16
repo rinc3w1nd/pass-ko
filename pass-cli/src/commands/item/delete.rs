@@ -23,6 +23,7 @@ use anyhow::{Context, Result};
 use pass::domain::{EventAction, ItemId, ShareId};
 
 pub async fn run(client: PassClient, share_id: ShareId, item_id: ItemId) -> Result<()> {
+    crate::commands::item::common::ensure_agent_can_delete(&client, &share_id).await?;
     send_reason_if_agent(
         &client,
         EventAction::ItemSoftDelete,

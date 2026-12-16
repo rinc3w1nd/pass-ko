@@ -58,6 +58,7 @@ pub async fn run(
     ensure_reason_if_agent(&client)?;
 
     let share_id = share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_update(&client, &share_id).await?;
     let item_id = item_query.item_id(&share_id, &client).await?;
 
     let item_details = client

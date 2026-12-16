@@ -49,6 +49,7 @@ pub async fn run(client: PassClient, query: UntrashItemQuery) -> Result<()> {
     ensure_reason_if_agent(&client)?;
 
     let share_id = query.share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_untrash(&client, &share_id).await?;
     let item_id = query.item_query.item_id(&share_id, &client).await?;
 
     client

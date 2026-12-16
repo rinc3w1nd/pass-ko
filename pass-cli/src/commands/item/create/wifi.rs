@@ -225,6 +225,7 @@ async fn create_wifi_from_payload(
 ) -> Result<()> {
     ensure_reason_if_agent(&client)?;
     let share_id = share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_create(&client, &share_id).await?;
     let item_id = client
         .create_wifi(&share_id, payload, folder_id.as_ref())
         .await

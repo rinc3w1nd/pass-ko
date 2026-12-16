@@ -217,6 +217,7 @@ async fn create_login_from_template(
     let payload = LoginItemCreatePayload::try_from(template)?;
     ensure_reason_if_agent(&client)?;
     let share_id = share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_create(&client, &share_id).await?;
     let res = client
         .create_login(&share_id, payload, folder_id.as_ref())
         .await

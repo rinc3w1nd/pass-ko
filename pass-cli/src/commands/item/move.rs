@@ -126,6 +126,7 @@ impl MoveItemQuery {
 pub async fn run(client: PassClient, query: MoveItemQuery) -> Result<()> {
     ensure_reason_if_agent(&client)?;
     let from_share_id = query.from_share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_update(&client, &from_share_id).await?;
     let item_id = query.item_query.item_id(&from_share_id, &client).await?;
 
     let (folder_id, share) = match query.target {

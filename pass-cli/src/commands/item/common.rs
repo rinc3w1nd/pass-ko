@@ -19,7 +19,7 @@
 
 use crate::helpers::CliPassClient as PassClient;
 use anyhow::{Context, Result, anyhow, bail};
-use pass::domain::{ItemId, Share, ShareId};
+use pass::domain::{ItemId, PermissionFlag, Share, ShareId};
 use std::ops::ControlFlow;
 
 pub enum ShareQuery {
@@ -130,6 +130,56 @@ pub async fn ensure_sensitive_content_visible(
         .await
         .with_context(|| format!("Error retrieving share {share_id}"))?;
     ensure_share_allows_viewing(&share)
+}
+
+/// [agentic-access] Refuse a write early, with a clear message, when an agent
+/// token's role on the target vault does not grant the needed permission. The
+/// server enforces this regardless, but an agent gets a precise, actionable error
+/// up front instead of a late, opaque API failure. No-op for non-agent sessions.
+async fn ensure_agent_can(
+    client: &PassClient,
+    share_id: &ShareId,
+    flag: PermissionFlag,
+    action: &str,
+) -> Result<()> {
+    if !client.is_agent_session() {
+        return Ok(());
+    }
+    let share = client
+        .get_share(share_id)
+        .await
+        .with_context(|| format!("Error retrieving share {share_id} for a permission check"))?;
+    let perm = share.share_role.clone().to_permission();
+    if !perm.has_flag(flag) {
+        bail!(
+            "Refused: this agent token's role on the target vault is {} and does not permit {}. \
+             Use an editor-scoped token, or target a vault where this token has write access. \
+             Run `pass-cli agent capabilities` to see this token's per-vault permissions.",
+            share.share_role,
+            action
+        );
+    }
+    Ok(())
+}
+
+pub async fn ensure_agent_can_create(client: &PassClient, share_id: &ShareId) -> Result<()> {
+    ensure_agent_can(client, share_id, PermissionFlag::Create, "creating items").await
+}
+
+pub async fn ensure_agent_can_update(client: &PassClient, share_id: &ShareId) -> Result<()> {
+    ensure_agent_can(client, share_id, PermissionFlag::Update, "updating items").await
+}
+
+pub async fn ensure_agent_can_trash(client: &PassClient, share_id: &ShareId) -> Result<()> {
+    ensure_agent_can(client, share_id, PermissionFlag::Trash, "trashing items").await
+}
+
+pub async fn ensure_agent_can_untrash(client: &PassClient, share_id: &ShareId) -> Result<()> {
+    ensure_agent_can(client, share_id, PermissionFlag::Trash, "restoring items").await
+}
+
+pub async fn ensure_agent_can_delete(client: &PassClient, share_id: &ShareId) -> Result<()> {
+    ensure_agent_can(client, share_id, PermissionFlag::Delete, "deleting items").await
 }
 
 #[cfg(test)]

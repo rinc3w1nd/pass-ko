@@ -204,6 +204,7 @@ async fn run_import(
         .context("Failed to convert public key to OpenSSH format")?;
 
     let share_id = share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_create(&client, &share_id).await?;
     let payload = SshKeyItemCreatePayload {
         title,
         private_key: private_key_content,
@@ -245,6 +246,7 @@ async fn run_generate(
             .map_err(|e| anyhow!("Failed to generate SSH key: {:?}", e))?;
 
     let share_id = share_query.share_id(&client).await?;
+    crate::commands::item::common::ensure_agent_can_create(&client, &share_id).await?;
     let payload = SshKeyItemCreatePayload {
         title,
         private_key: key_pair.private_key,
