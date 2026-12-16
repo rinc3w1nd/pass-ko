@@ -128,7 +128,13 @@ pub enum AgentCommands {
         output: Option<crate::commands::OutputFormat>,
     },
     #[command(about = "Print agent usage instructions (markdown)")]
-    Instructions,
+    Instructions {
+        #[arg(
+            long,
+            help = "Fetch the Proton-hosted instructions instead of the bundled ones"
+        )]
+        remote: bool,
+    },
     #[command(
         about = "Report this token's role, vaults and permissions (agent self-introspection)"
     )]
@@ -170,8 +176,12 @@ pub async fn run(command: AgentCommands, client: PassClient) -> Result<()> {
             fields,
             output,
         } => capabilities::run(client, items || fields, fields, output).await,
-        AgentCommands::Instructions => {
-            let instructions = fetch_agent_instructions().await?;
+        AgentCommands::Instructions { remote } => {
+            let instructions = if remote {
+                fetch_agent_instructions().await?
+            } else {
+                include_str!("agent-instructions.md").to_string()
+            };
             println!("{}", instructions);
             Ok(())
         }
