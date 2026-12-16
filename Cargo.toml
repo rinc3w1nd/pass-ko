@@ -6,8 +6,8 @@ default-members = [
     "pass-fs",
     "pass",
     "pass-derive",
-    # maturin runs its `uniffi-bindgen` bin (in the default members) to generate the Python bindings
-    "pass-uniffi-bindgen"
+    # [agentic-access fork] `pass-uniffi-bindgen` is not published in the public repo;
+    # dropped from default-members so `cargo build` works on the open tree. Not for upstream.
 ]
 resolver = "2"
 
