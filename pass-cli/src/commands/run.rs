@@ -447,6 +447,14 @@ pub async fn run(
     store: Arc<RwLock<PassSessionStore>>,
 ) -> Result<()> {
     ensure_reason_if_agent(&client)?;
+    // [agentic-access] Agents must not disable masking: it is what keeps resolved
+    // secrets out of the agent's logs/context. Refuse rather than silently leak.
+    if no_masking && client.is_agent_session() {
+        return Err(anyhow!(
+            "--no-masking is not allowed for agent sessions: output masking prevents \
+             resolved secrets from leaking into agent logs or context. Remove --no-masking."
+        ));
+    }
     client.emit_telemetry(&CommandEvent::new("run")).await;
     // Get all environment variables (process + .env files)
     let env_vars =
