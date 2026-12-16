@@ -21,6 +21,7 @@ use anyhow::Result;
 use pass::auth::CredentialProvider;
 
 pub const PERSONAL_ACCESS_TOKEN_ENV_VAR: &str = "PROTON_PASS_PERSONAL_ACCESS_TOKEN";
+pub const PERSONAL_ACCESS_TOKEN_FILE_ENV_VAR: &str = "PROTON_PASS_PERSONAL_ACCESS_TOKEN_FILE";
 
 pub struct CliCredentialProvider;
 
@@ -31,9 +32,20 @@ impl CredentialProvider for CliCredentialProvider {
     }
 
     async fn get_personal_access_token(&self) -> Result<String> {
-        std::env::var(PERSONAL_ACCESS_TOKEN_ENV_VAR)
-            .map_err(|_| anyhow::anyhow!(
-                "Personal access token token not found. Set {PERSONAL_ACCESS_TOKEN_ENV_VAR} environment variable"
-            ))
+        // [agentic-access] Accept the token from a file as well as the env var, so the
+        // long-lived token need not sit in the agent's environment/instructions/context.
+        // Mirrors PROTON_PASS_EXTRA_PASSWORD_FILE / PROTON_PASS_SSH_KEY_PASSWORD_FILE.
+        if let Ok(token) = std::env::var(PERSONAL_ACCESS_TOKEN_ENV_VAR) {
+            return Ok(token);
+        }
+        if let Ok(path) = std::env::var(PERSONAL_ACCESS_TOKEN_FILE_ENV_VAR) {
+            let token = std::fs::read_to_string(&path).map_err(|e| {
+                anyhow::anyhow!("Error reading {PERSONAL_ACCESS_TOKEN_FILE_ENV_VAR} ({path}): {e}")
+            })?;
+            return Ok(token.trim().to_string());
+        }
+        Err(anyhow::anyhow!(
+            "Personal access token not found. Set {PERSONAL_ACCESS_TOKEN_ENV_VAR}, or {PERSONAL_ACCESS_TOKEN_FILE_ENV_VAR} to a file containing it."
+        ))
     }
 }

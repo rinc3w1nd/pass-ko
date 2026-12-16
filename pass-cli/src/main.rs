@@ -22,7 +22,9 @@
 #[macro_use]
 extern crate tracing;
 
-use crate::auth::cli_credential_provider::PERSONAL_ACCESS_TOKEN_ENV_VAR;
+use crate::auth::cli_credential_provider::{
+    PERSONAL_ACCESS_TOKEN_ENV_VAR, PERSONAL_ACCESS_TOKEN_FILE_ENV_VAR,
+};
 use crate::features::CliClientFeatures;
 use crate::helpers::{CliPassClient as PassClient, SessionExt as _};
 use anyhow::{Context, Result, anyhow};
@@ -313,6 +315,7 @@ async fn run_command(
         } => {
             if personal_access_token.is_some()
                 || std::env::var(PERSONAL_ACCESS_TOKEN_ENV_VAR).is_ok()
+                || std::env::var(PERSONAL_ACCESS_TOKEN_FILE_ENV_VAR).is_ok()
             {
                 return commands::login_pat::run(
                     personal_access_token.clone(),
