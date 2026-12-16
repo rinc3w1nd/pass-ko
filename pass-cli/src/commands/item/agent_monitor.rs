@@ -44,47 +44,15 @@ fn validate_reason_string(reason: String) -> Result<String> {
 }
 
 fn validate_reason() -> Result<String> {
-    // [agentic-access] If no reason is provided, synthesize one from the command,
-    // working directory and git context instead of hard-failing. Keeps the audit
-    // trail meaningful without forcing the agent to hand-author a string each call.
-    match std::env::var(REASON_ENV_VAR) {
-        Ok(r) if !r.trim().is_empty() => validate_reason_string(r),
-        _ => Ok(synthesize_reason()),
-    }
-}
+    let reason = std::env::var(REASON_ENV_VAR).map_err(|_| {
+        anyhow!(
+            "Agent sessions must set the {REASON_ENV_VAR} environment variable before running \
+             commands.\n\
+             Example: {REASON_ENV_VAR}=\"Retrieving database credentials for deployment\" pass-cli item view --share-id {{YourShareId}} --item-id {{YourItemId}}"
+        )
+    })?;
 
-/// Build an audit reason from argv + cwd + git when the caller gave none.
-fn synthesize_reason() -> String {
-    let cmd = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
-    let cwd = std::env::current_dir()
-        .ok()
-        .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
-        .unwrap_or_default();
-    let mut reason = match git_context() {
-        Some(git) => format!("auto: {cmd} (cwd={cwd}, git={git})"),
-        None => format!("auto: {cmd} (cwd={cwd})"),
-    };
-    if reason.chars().count() > MAX_REASON_LENGTH {
-        reason = reason.chars().take(MAX_REASON_LENGTH).collect();
-    }
-    reason
-}
-
-/// Best-effort `branch@shorthash`; None when not in a git work tree.
-fn git_context() -> Option<String> {
-    let run = |args: &[&str]| {
-        std::process::Command::new("git")
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
-    let branch = run(&["rev-parse", "--abbrev-ref", "HEAD"])?;
-    match run(&["rev-parse", "--short", "HEAD"]) {
-        Some(hash) if !hash.is_empty() => Some(format!("{branch}@{hash}")),
-        _ => Some(branch),
-    }
+    validate_reason_string(reason)
 }
 
 // For agent sessions, validates that the reason env var is set and valid before an operation.
