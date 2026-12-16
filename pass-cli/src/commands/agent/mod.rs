@@ -18,6 +18,7 @@
  */
 
 mod access;
+mod capabilities;
 mod create;
 mod delete;
 mod list;
@@ -128,6 +129,20 @@ pub enum AgentCommands {
     },
     #[command(about = "Print agent usage instructions (markdown)")]
     Instructions,
+    #[command(
+        about = "Report this token's role, vaults and permissions (agent self-introspection)"
+    )]
+    Capabilities {
+        #[arg(long, help = "Include items (names/types, no values) for each vault")]
+        items: bool,
+        #[arg(
+            long,
+            help = "Include field names per item (implies --items; never values)"
+        )]
+        fields: bool,
+        #[arg(long)]
+        output: Option<crate::commands::OutputFormat>,
+    },
 }
 
 pub async fn run(command: AgentCommands, client: PassClient) -> Result<()> {
@@ -150,6 +165,11 @@ pub async fn run(command: AgentCommands, client: PassClient) -> Result<()> {
             expiration,
             output,
         } => renew::run(client, name, expiration, output).await,
+        AgentCommands::Capabilities {
+            items,
+            fields,
+            output,
+        } => capabilities::run(client, items || fields, fields, output).await,
         AgentCommands::Instructions => {
             let instructions = fetch_agent_instructions().await?;
             println!("{}", instructions);
