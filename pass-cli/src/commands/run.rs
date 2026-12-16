@@ -218,6 +218,29 @@ fn merge_resolved_env(
     resolved_env
 }
 
+/// Return the raw secret plus the encoded copies most likely to show up in child
+/// output, de-duplicated, longest first (so the regex prefers the fuller match),
+/// and each at least 5 chars. Masking these too stops a value that the child
+/// re-encodes (base64 auth headers, percent-encoded URLs) from leaking unmasked.
+fn secret_masking_variants(value: &str) -> Vec<String> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+
+    let bytes = value.as_bytes();
+    let mut variants = vec![
+        value.to_string(),
+        STANDARD.encode(bytes),
+        STANDARD_NO_PAD.encode(bytes),
+        URL_SAFE.encode(bytes),
+        URL_SAFE_NO_PAD.encode(bytes),
+        urlencoding::encode(value).into_owned(),
+    ];
+    // Longest first so alternation prefers the fuller encoded form; stable tie-break.
+    variants.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    variants.dedup();
+    variants.into_iter().filter(|v| v.len() >= 5).collect()
+}
+
 /// Create a regex pattern to match secrets for output masking
 fn create_masking_regex(
     resolved_env: &HashMap<String, String>,
@@ -233,11 +256,12 @@ fn create_masking_regex(
 
     for (name, value) in resolved_env {
         if secret_ref_names.contains(name) {
-            // Escape special regex characters and add to list
-            let escaped = regex::escape(value);
-            if !escaped.is_empty() && escaped.len() >= 5 {
-                // Only mask meaningful secrets
-                secret_values.push(escaped);
+            // [agentic-access] Mask not only the raw secret but the encoded copies
+            // most likely to appear in child output (base64 std/url-safe ±padding,
+            // percent-encoding), so a value re-encoded downstream (a Basic-auth
+            // header, a URL query param) cannot slip past the output filter.
+            for variant in secret_masking_variants(value) {
+                secret_values.push(regex::escape(&variant));
             }
         }
     }
