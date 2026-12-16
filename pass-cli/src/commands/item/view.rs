@@ -27,6 +27,7 @@ use crate::telemetry::event::CommandEvent;
 use anyhow::{Context, Result, anyhow, bail};
 use pass::FindItemQuery;
 use pass::domain::{EventAction, Field, Item};
+use std::fmt::Write as _;
 
 pub enum ViewItemQuery {
     Ids {
@@ -77,17 +78,11 @@ pub async fn run(
     output: Option<OutputFormat>,
     reveal: bool,
 ) -> Result<()> {
-    // [agentic-access] In an agent session, refuse to print item values unless the
-    // caller explicitly opts in with --reveal. Secrets should flow through a
-    // subprocess (run/inject), not into the agent's output/context.
-    if client.is_agent_session() && !reveal {
-        bail!(
-            "Refusing to print item values in an agent session.\n\
-             Secrets should flow through a subprocess, not into the agent's context:\n\
-             - consume `pass://` references with `pass-cli run -- <cmd>` or `pass-cli inject`, or\n\
-             - pass --reveal to print the value anyway (this read is still audited)."
-        );
-    }
+    // [agentic-access] Agent sessions must not leak secret VALUES into the agent's
+    // output/context, but non-secret fields (username, url, titles, ...) stay visible
+    // so the agent can confirm it has the right item without spending a --reveal. Only
+    // secret fields (passwords, keys, TOTP, card/PIN, SSN/passport/license, custom
+    // hidden fields) require --reveal; the whole-item view conceals only those values.
     // Resolve output format from settings if not provided
     let output = match output {
         Some(fmt) => fmt,
@@ -154,57 +149,139 @@ pub async fn run(
 
     if let Some(field) = effective_field {
         match item.item.get_field(&field) {
-            Some(Field::Totp(totp_uri)) => {
-                let output = totp.unwrap_or_default();
-                let value = match output {
-                    TotpOutput::Uri => totp_uri,
-                    TotpOutput::Code => generate_totp_token(&totp_uri)?,
-                };
-                println!("{}", value);
+            Some(resolved) => {
+                if client.is_agent_session() && !reveal && is_secret_field(&field, &resolved) {
+                    bail!(
+                        "Refusing to print secret field `{field}` in an agent session.\n\
+                         Consume it with `pass-cli run -- <cmd>` or `pass-cli inject`, or pass \
+                         --reveal to print it (still audited). Non-secret fields print without --reveal."
+                    );
+                }
+                match resolved {
+                    Field::Totp(totp_uri) => {
+                        let output = totp.unwrap_or_default();
+                        let value = match output {
+                            TotpOutput::Uri => totp_uri,
+                            TotpOutput::Code => generate_totp_token(&totp_uri)?,
+                        };
+                        println!("{}", value);
+                    }
+                    field_value => println!("{}", field_value.value()),
+                }
             }
-            Some(field_value) => println!("{}", field_value.value()),
             None => bail!("Field does not exist: {}", field),
         }
     } else {
+        // In an agent session without --reveal, conceal only the secret VALUES;
+        // all metadata (title, ids, non-secret fields, attachments) stays visible.
+        let conceal = client.is_agent_session() && !reveal;
+        let secret_values = if conceal {
+            collect_secret_values(&item.item)
+        } else {
+            Vec::new()
+        };
         match output {
             OutputFormat::Json => {
                 let as_json =
                     serde_json::to_string_pretty(&item).context("Error serializing item")?;
-                println!("{as_json}");
+                println!("{}", conceal_secret_values(&as_json, &secret_values));
             }
             OutputFormat::Human => {
-                println!("- Title: {}", item.item.content.title);
-                println!("- ID: {}", item.item.id);
-                println!("- ShareID: {}", item.item.share_id);
-                println!("- Item ID: {}", item.item.id);
-                println!("- Last used: {}", format_last_use_time(&item.item));
+                let mut buf = String::new();
+                writeln!(buf, "- Title: {}", item.item.content.title).ok();
+                writeln!(buf, "- ID: {}", item.item.id).ok();
+                writeln!(buf, "- ShareID: {}", item.item.share_id).ok();
+                writeln!(buf, "- Item ID: {}", item.item.id).ok();
+                writeln!(buf, "- Last used: {}", format_last_use_time(&item.item)).ok();
                 if !item.item.content.note.is_empty() {
-                    println!("- Note: {}", item.item.content.note);
+                    writeln!(buf, "- Note: {}", item.item.content.note).ok();
                 }
-                println!("------");
+                writeln!(buf, "------").ok();
                 let content = item.item.content.pretty_print();
                 if !content.is_empty() {
-                    println!("{}", content);
-                    println!("------");
+                    writeln!(buf, "{}", content).ok();
+                    writeln!(buf, "------").ok();
                 }
                 if !item.attachments.is_empty() {
-                    println!("- Attachments:");
-                    for attachment in item.attachments {
-                        println!("--- Attachment name: {}", attachment.content.name);
-                        println!(
+                    writeln!(buf, "- Attachments:").ok();
+                    for attachment in &item.attachments {
+                        writeln!(buf, "--- Attachment name: {}", attachment.content.name).ok();
+                        writeln!(
+                            buf,
                             "--- Attachment size: {}",
                             human_readable_size(attachment.size)
-                        );
-                        println!("--- Attachment type: {}", attachment.content.mime_type);
-                        println!("--- Attachment ID: {}", attachment.id);
-                        println!();
+                        )
+                        .ok();
+                        writeln!(buf, "--- Attachment type: {}", attachment.content.mime_type).ok();
+                        writeln!(buf, "--- Attachment ID: {}", attachment.id).ok();
+                        writeln!(buf).ok();
                     }
                 }
+                print!("{}", conceal_secret_values(&buf, &secret_values));
             }
         };
     }
 
     Ok(())
+}
+
+const CONCEALED: &str = "<concealed; use --reveal to show>";
+
+/// Whether a field carries a secret VALUE that must not print in an agent session
+/// without --reveal. Secret = any custom hidden field or TOTP (by Field variant),
+/// plus the built-in credential/sensitive fields, which the item model emits as
+/// `Field::Text` (password, card number/CVV/PIN, SSH private key, Wi-Fi password,
+/// SSN/passport/license). Everything else is visible metadata.
+fn is_secret_field(name: &str, field: &Field) -> bool {
+    if matches!(field, Field::Hidden(_) | Field::Totp(_)) {
+        return true;
+    }
+    // Unqualify section-scoped custom names like "Section.field".
+    let n = name.rsplit('.').next().unwrap_or(name).to_lowercase();
+    matches!(
+        n.as_str(),
+        "password"
+            | "totp"
+            | "totp_uri"
+            | "number"
+            | "verification_number"
+            | "cvv"
+            | "cvc"
+            | "pin"
+            | "private_key"
+            | "private key"
+            | "social_security_number"
+            | "passport_number"
+            | "license_number"
+    )
+}
+
+/// Collect the non-empty secret values of an item, for concealment in a full view.
+fn collect_secret_values(item: &Item) -> Vec<String> {
+    item.fields()
+        .into_iter()
+        .filter(|(name, field)| is_secret_field(name, field))
+        .map(|(_, field)| field.value())
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+/// Replace each secret value (and its JSON-escaped form) with a concealment marker.
+fn conceal_secret_values(rendered: &str, secret_values: &[String]) -> String {
+    let mut out = rendered.to_string();
+    for value in secret_values {
+        if value.is_empty() {
+            continue;
+        }
+        out = out.replace(value, CONCEALED);
+        if let Ok(json) = serde_json::to_string(value) {
+            let escaped = &json[1..json.len() - 1];
+            if escaped != value {
+                out = out.replace(escaped, CONCEALED);
+            }
+        }
+    }
+    out
 }
 
 fn format_last_use_time(item: &Item) -> String {
